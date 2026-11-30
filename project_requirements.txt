@@ -1,0 +1,36 @@
+Implementation Requirements (minimum pipeline)
+Your pipeline must demonstrate the following:
+1. Data Ingestion
+o Use at least two distinct data sources (CSV, Parquet, API, or MongoDB).
+o Automate ingestion using Airflow DAGs.
+o Include basic parameterization (e.g., date or file version).
+o At least one data quality check must be part of the pipeline (nulls, duplicates, or
+range checks).
+o The pipeline should be re-executable (idempotent – running a pipeline for the same
+day won’t create duplicates or errors).
+2. Data Storage (Postgres/DuckDB)
+o Load the ingested data into Postgres.
+o Use Medallion Architecture for layering.
+§ Bronze tables loaded via Airflow/Python, Silver/Gold layers created and
+managed by dbt.
+o Design the physical structure of your tables to support analytical queries (matching
+your star schema) and allowing for incremental updates.
+3. Transformation (Python/SQL)
+o Use dbt to transform data from the bronze layer into the gold layer (your
+dimensional model from Project 1).
+o Optionally, include a silver layer for cleaning, standardizing or deduplicating data.
+o In gold layer, include at least:
+§ 1 fact model,
+§ 3 dimension models,
+§ 1 test (e.g., unique, not null),
+§ 1 documentation file (YAML).
+o Express dependencies between tables within dbt.
+4. Orchestration (Airflow )
+o Integrate dbt transformations into your Airflow pipeline.
+o The final task should refresh the analytical model (gold layer) and optionally run dbt
+tests.
+5. (Optional) Semi-structured data
+o If you use MongoDB, demonstrate integration with your pipeline (e.g., exporting data
+from MongoDB to Postgres bronze layer).
+o If you use Neo4J, show how the graph serving layer differs from a relational data
+mart.

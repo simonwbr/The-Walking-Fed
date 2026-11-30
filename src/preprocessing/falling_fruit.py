@@ -1,7 +1,6 @@
 '''
 The ingested data sets are zipped and need to be unzipped.
 This script unzips the data sets.
-The data sets also contain entries we do not want to keep, e.g. dumpsters.
 '''
 
 import os

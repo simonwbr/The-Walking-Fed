@@ -1,0 +1,357 @@
+﻿The Walking Fed - data engineering
+1. Business Brief
+Objective: In the case of a zombie apocalypse, where would you be most likely to survive on forageable food and publicly accessible drinking water?
+Description: The Walking Fed is an interactive map that shows you how likely you would be to survive a zombie apocalypse in any given location and whether it would make sense to move to a different close-by location. It combines data about publicly available sources for food and potable water as well as population density, the latter serving as a proxy for the amount of zombies in a given area. It shows you how likely you would be to survive in a given location, tell you if you should move to another nearby location, and which locations are generally better or worse.
+Stakeholders:
+* Urban explorers
+* Zombie survivalists
+* Doomsday preppers
+* Urban planners
+Key Metrics:
+* Data Ingestion Rate
+* Usable Data Percentage
+Business Questions:
+* Are highly populated areas safer than rural areas? 
+* What is the most prevalent food type in France?
+* In the case of a zombie apocalypse, should I flee my current location or stay?
+* Which city is the safest in France?
+* How many of the water sources are of good quality?
+2. Datasets
+Falling Fruit
+Falling Fruit maps potential urban foraging locations, including fruit trees and other edible plants, that are freely accessible. Relevant attributes include coordinates, fruit type, seasonality.
+The entire database can be downloaded from https://fallingfruit.org/about/data coming in at around 53 MB, thus acquisition should not pose an issue (Falling Fruit, n.d.).
+Huwise Data Hub: France drinking water / OpenStreetMap
+The specific data set consists of all drinking water locations in France provided by OSM, which is then compiled and processed by Opendatasoft. The dataset updates every month from OSM with the following tags:
+* amenity = drinking_water
+* amenity = water_point
+It is available for download through the Opendatasoft Drinking Water dataset and has a relatively small file size of approximately 7.3 MB.
+The data will only cover France unlike Falling Fruit which is worldwide, but the acquisition will be easier and not require us to perform the querying of OSM. Providing a more efficient way of acquiring the data. 
+https://hub.huwise.com/explore/assets/osm-france-drinking-water/
+Global Human Settlement Layer (GHSL)
+The GHSL maps human presence such as infrastructure and population density throughout the world. We will use the population density as a proxy for probable zombie density in a given area, in the case of an apocalypse.
+The relevant data set about human population, GHS-POP, can be freely downloaded at https://human-settlement.emergency.copernicus.eu/download.php?ds=pop and, at its highest resolution of 100 meters, is 4.9 GB in size, which is manageable (Schiavina et al., 2026).
+4. Data quality and integration risks
+Falling Fruit
+Records are community-contributed, so their quality may be lacking in that there may exist false, inaccessible, outdated, or incomplete entries and many real-world locations with available food likely have not been added to the database. Furthermore, there exist food sources such as dumpsters, which are not viable in an apocalyptic setting and need to be filtered out. Furthermore, as those food sources are not unlimited and only regrow slowly, we will need to assign scores to them, potentially incorporating nutritional data about different kinds of fruit from a different source.
+Huwise Data Hub: France drinking water / OpenStreetMap
+The data originates from OSM and therefore propose similar issues due to being community contributed content. The inconsistency will pose issues when the different water sources shall be rated according to accessibility and quality. 
+Global Human Settlement Layer (GHSL)
+The population density is only available on a scale of up to 3 arcseconds, or 100 meters, which is much coarser than the locations of Falling Fruit and OSM that have precision down to the meter. We will have to combine the different resolutions in a sensible way, such as taking the centroid of each tile and interpolate population density of the user location via densities of nearest centroids.
+3. Tooling
+
+
+Lifecycle stage
+	Tool
+	Role
+	Orchestration
+	Airflow
+	Orchestrates the pipeline
+	Environment
+	Docker Compose
+	Runs all services identically on every machine
+	Landing zone
+	-MongoDB
+
+
+-Parquet
+	-Stores raw data of Falling Fruit and OSM drinking water (Huwise)
+-Stores GHSL population density
+	Staging zone
+	-PostgreSQL
+
+-PostGIS
+	-Stores clean, validated and integrated data
+-Performs spatial operations
+	Production zone
+	DuckDB
+	Holds the star schema and computes survivability score
+	Serving layer
+	-DuckDB SQL views
+
+-Neo4j
+
+
+-Redis
+	-Exposes answers the product needs
+-Finds the best neighbouring tile
+-Caches scores for fast map lookups
+	Product
+	Jupyter notebook
+	Presents answers to the business questions, including an interactive map
+	
+
+
+
+4. Data Architecture
+1. Ingestion: Retrieve Falling Fruit data, retrieve drinking-water from Openddatasoft and retrieve GHSL data for areas of interest.
+2. Storage: Preserve original records, source identifiers, locations.
+3. Transformation/Cleaning: Validate coordinates, standardise names, normalise categories and handle missing values.
+4. Spatial integration: Store the cleaned data in a spatial database such as PostgreSQL/PostGIS for easier calculation of distances.
+5. Analytics and presentation: Calculate the survivability of each tile based on resources and population count, presented as a static map overview and a comparison dashboard.
+
+
+Sources
+	Falling Fruit, Opendatasoft, GHSL
+Falling Fruit (CSV): monthly
+OSM through Opendatasoft (France extract): monthly
+GHSL (population density): on new release
+	↓
+	Ingestion
+	Batch file load (Airflow)
+No API pull, no streaming
+DQ check: file not empty, row count stable
+	↓
+	Storage
+	Landing zone: MongoDB, Parquet
+
+
+Staging zone: PostgreSQL, PostGIS
+DQ check: coordinates not null, resource ID unique
+	↓
+	Warehouse
+	Production zone: DuckDB
+Star schema
+	↓
+	Reporting
+	Serving layer: DuckDB SQL views, Neo4j, Redis
+Product: Jupyter notebook
+	
+
+5. Data Model
+  
+
+DIM_TILES will be the dimension that binds the two fact tables. The dimension will consist of the population recorded for the tile and its location but also all entities of FACT_FRUIT and FACT_WATER that are located inside of the tiles boundaries. From this dimension the calculation of the tiles survivability can be done.
+Slowly Changing Dimension:
+The data sources are chosen in advance and are not changed afterwards, thus DIM_SOURCE remains static. The individual resources may change as there are new fruits being found or others die out, thus the DIM_FRUIT_RESOURCE needs to be changeable. However, we do not require a history, so Type 1 is sufficient. The same reasoning applies to DIM_WATER_RESOURCE, as water sources might appear or end, so this is also Type 1. While we tile the whole map only once and the number and locations of DIM_TILES remain static, population densities and survivability scores may change over time. In a longer time scale, even cities and countries may cease to exist as they are run over by zombies. However,as we are not interested in keeping a history of former cities or countries during the apocalypse, DIM_TILES is also Type 1.
+6. Data Dictionary
+FACT_FRUIT:
+Fact table linking fruit instances to their location tiles and data source they came from. One entity represents one food resource for a specific location. Multiple resources located inside the same tiles boundaries would have the same tile_id. Similarly will the same type of resource share the same fruit_resource_id. 
+Field Name
+	Data Type
+	Description
+	tile_id
+	Int
+	FK. Unique number for a location tile
+	fruit_resource_id
+	Int
+	FK. Unique number for a fruit resource instance
+	source_id
+	Int
+	FK. Unique number for a data source
+	
+
+FACT_WATER:
+Fact table linking every location tile to its data source and storing its population density. Similar to FACT_FRUIT one entity will be one resource, for example one water fountain.
+Field Name
+	Data Type
+	Description
+	tile_id
+	Int
+	FK. Unique number for a location tile
+	water_resource_id
+	Int
+	FK. Unique number for a water resource instance
+	source_id
+	Int
+	FK. Unique number for a data source
+	
+
+DIM_SOURCE:
+Table storing the name and URL of each data source.
+Field Name
+	Data Type
+	Description
+	source_id
+	Int
+	PK. Unique number for a data source
+	source_name
+	String
+	Name of the data source
+	source_url
+	String
+	URL of the data source
+	
+
+DIM_FRUIT_RESOURCE:
+Table storing the category, quality, and name of every food resource, e.g. (15423, nut, bad, chestnut).
+Field Name
+	Data Type
+	Description
+	fruit_resource_id
+	Int
+	PK. Unique number for a fruit resource instance
+	category
+	String
+	Category of the resource
+	quality
+	String
+	Quality of the resource
+	name
+	String
+	Name of the resource
+	
+
+DIM_WATER_RESOURCE:
+Table storing the category, quality, and name of every water resource, e.g. (15159, potable water, good, fountain).
+Field Name
+	Data Type
+	Description
+	water_resource_id
+	Int
+	PK. Unique number for a water resource instance
+	category
+	String
+	Category of the resource
+	quality
+	String
+	Quality of the resource
+	name
+	String
+	Name of the resource
+	
+
+DIM_TILE:
+Table storing the latitude and longitude of each location tile as well as which city and country it is predominantly located in.
+Field Name
+	Data Type
+	Description
+	tile_id
+	Int
+	PK. Unique number for a location tile
+	latitude
+	Double
+	Latitude of the location tile’s centroid
+	longitude
+	Double
+	Longitude of the location tile’s centroid
+	city
+	String
+	The city the location tile is predominantly located in
+	country
+	String
+	The country the location tile is predominantly located in
+	population
+	Double
+	Population density for a given location tile
+	survivability_score
+	Double
+	Precomputed survivability score for a given location tile
+	
+
+7. Demo Queries
+* Are highly populated areas safer than rural areas? 
+#query average survivability_score of tiles with a population count > X and compare with the average of tiles with population count ≤ X. 
+SELECT *
+CASE
+WHEN population_count > X THEN “highly_populated”
+ELSE “low_population“
+END AS population_group,
+AVG(survivability_score) AS avg_survivability_score
+FROM DIM_TILES
+WHERE country = ‘France’
+GROUP BY population_group
+ORDER BY avg_surivability_score DESC;
+
+
+* What is the most prevalent food type in France?
+#query every food_resource_id for the most common one
+SELECT name, count(*) as occurrences
+FROM FACT_FRUIT
+JOIN DIM_FRUIT_RESOURCE ON fruit_resource_id
+JOIN DIM_TILES ON tile_id
+WHERE country = ‘France’
+GROUP BY name
+ORDER BY occurrences DESC
+LIMIT 1;
+
+
+* In the case of a zombie apocalypse, should I flee my current location or stay?
+#compare survivability_score of chosen tile with neighboring tiles, e.g. tile to the left should have tile_id-1, to the right tile_id+1 and the other surrounding tiles have a static offset as well relative to any chosen tile.
+
+
+WITH config AS (
+    SELECT 
+        67 AS tiles_per_row,   
+        42 AS chosen_tile_id
+)
+SELECT *
+FROM DIM_TILES
+WHERE tile_id IN (
+    SELECT chosen_tile_id FROM config
+    UNION ALL SELECT chosen_tile_id - 1 FROM config
+    UNION ALL SELECT chosen_tile_id + 1 FROM config
+    UNION ALL SELECT chosen_tile_id - tiles_per_row FROM config
+    UNION ALL SELECT chosen_tile_id + tiles_per_row FROM config
+    UNION ALL SELECT chosen_tile_id - tiles_per_row - 1 FROM config
+    UNION ALL SELECT chosen_tile_id - tiles_per_row + 1 FROM config
+    UNION ALL SELECT chosen_tile_id + tiles_per_row - 1 FROM config
+    UNION ALL SELECT chosen_tile_id + tiles_per_row + 1 FROM config
+)
+ORDER BY survivability_score DESC
+LIMIT 1;
+                
+* Which city is the safest in France?
+# query every tile with country tag France, average survivability per city and get the one with the highest survivability_score
+
+SELECT city, AVG(survivability_score) AS avg_survivability
+FROM DIM_TILES
+WHERE country = ‘France’
+GROUP BY city
+ORDER BY avg_survivability DESC
+LIMIT 1;
+
+
+* How many of the water sources are of good quality?
+# query good water sources, query all water sources, divide former by latter
+SELECT
+        COUNT(CASE WHEN quality = ‘good’ THEN 1 END) * 1.0 /
+NULLIF(COUNT(CASE WHEN * THEN 1 END), 0) as good_water_ratio
+FROM FACT_WATER f
+JOIN DIM_WATER_RESOURCE r ON r.water_resource_id = f.water_resource_id;
+
+
+8. References
+
+
+Falling Fruit. (n.d.). Falling Fruit. Falling Fruit: Home. 
+https://fallingfruit.org/ 
+OpenStreetMap Foundation. (2024). OpenStreetMap. OpenStreetMap.org. https://www.openstreetmap.org/
+Huwise. (n.d.). Points d'eau potable – France – données OSM [Dataset]. https://hub.huwise.com/explore/assets/osm-france-drinking-water/export/ 
+Schiavina, M., Freire, S., Carioli, A., & MacManus, K. J. (2026). HS-POP R2023A - GHS population grid multitemporal (1975-2030). European Commission, Joint Research Centre.
+9. Appendix
+Contribution per member:
+* Business Brief: Simon & Victor
+* Datasets: Simon & Victor
+* Tooling: Younes
+* Data Architecture : Victor & Younes
+* Data Model: Simon & Victor
+* Data Dictionary: Simon
+* Demo Queries: Simon, Victor, & Younes
+* References: Simon & Victor
+* Appendix: Simon, Victor, & Younes
+
+
+LLM chats:
+https://chat.kiconnect.nrw/app/shares/6aeb5d5921160b75a3350ce6
+https://share.google/aimode/E6sXFgsdzqBBlPC9u
+https://chatgpt.com/share/6aeda8cd-db8c-83eb-8a28-ef55524595c7
+https://claude.ai/share/02d6297f-5d35-4d5b-b363-0d574beb959 
+
+
+GitHub link:
+https://github.com/simonwbr/The-Walking-Fed
+Product Sketch: Main screen: The Walking Fed
+  
+
+A possible sketch of what the application might look like. Top left has the options of how you can perform a search, either by specific location which will provide nearby resources and the population density of zombies in that area. The other method is to select a tile or possibly multiple tiles to see how that area performs. All the areas will receive a rating calculated based on availability of resources and density of zombies. The left is meant to show how the location you pick will use the tile that contains that location. And the right is just a selected tile (highlighted in red).
+Top middle you can see explanations of each icon and to the right will be a more informative box providing you with the stats of the area. 
+Additional ideas:
+* Interactive map with separate symbols for foraging, water and shelter locations
+* A score for each category and a total of survivability for picked location
+* How many days you could survive in a given location
+* A threat score
+* Pick a location with mouse
+* Choose a city to evaluate
+* Suggestions on better areas surrounding picked location
+* Possible heat map
+* World ranking, maybe city wise for the larger ones

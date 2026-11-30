@@ -8,7 +8,7 @@ Instead, we check periodically for updates via http 304 and only download the da
 import os
 import requests
 
-DEBUG = True
+DEBUG = False  # Set to True to enable debug output and run the script standalone
 
 # URL of falling fruits data set
 LOCATION_URL = "https://fallingfruit.org/locations.csv.bz2"
