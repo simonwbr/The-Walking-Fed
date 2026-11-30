@@ -108,7 +108,12 @@ Everything else is installed in the containers, with pinned versions:
 
 The pipeline can be triggered again at any time: files already downloaded or loaded are skipped (SHA-256 of each file), and no duplicate is created.
 
-On Linux, if Airflow cannot write to `data/` or `logs/`, add `AIRFLOW_UID=<output of id -u>` to `.env`.
+On Linux only, before the first `docker compose up`, create the shared folders and run Airflow as your own user:
+```
+mkdir -p data logs
+echo "AIRFLOW_UID=$(id -u)" >> .env
+```
+(Windows and macOS: nothing to do.)
 
 #### Other useful commands
 Inspect docker containers:
