@@ -22,7 +22,8 @@ WATER_URL = ("https://public.opendatasoft.com/api/explore/v2.1/catalog/datasets/
              "osm-france-drinking-water/exports/geojson")
 GHSL_URL = ("https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_POP_GLOBE_R2023A/"
             "GHS_POP_E{epoch}_GLOBE_R2023A_54009_1000/V1-0/GHS_POP_E{epoch}_GLOBE_R2023A_54009_1000_V1_0.zip")
-# Falling Fruit exports (data page of fallingfruit.org): paste the links of the two download buttons
+
+# ------------ Download URLs ----------
 FRUIT_URLS = {
     "locations.csv.bz2": "https://fallingfruit.org/locations.csv.bz2",
     "types.csv.bz2": "https://fallingfruit.org/types.csv.bz2",
@@ -30,7 +31,7 @@ FRUIT_URLS = {
 COMMUNES_URL = ("https://raw.githubusercontent.com/gregoiredavid/france-geojson/master/"
                 "communes-version-simplifiee.geojson")
 
-# dbt executable and project folder come from the environment (docker-compose.yml), not from the code
+# ---------- DBT command ----------
 DBT_COMMAND = '"$DBT_BIN" {command} --project-dir "$DBT_PROJECT_DIR" --profiles-dir "$DBT_PROJECT_DIR"'
 
 
