@@ -7,9 +7,9 @@ Template by [Riccardo Tommasini](riccardotommasini.com/) from [INSA Lyon](https:
 Students: Simon Weber, Victor Kindberg , Younes El Majdoubi El Idrissi
 
 ### Abstract
-In the case of a zombie apocalypse, where in the world would you be most likely to survive on forageable food, drinking water and shelter alone?
+In the case of a zombie apocalypse, where in the world would you be most likely to survive on forageable food and drinking water?
 ## Description 
-The Walking Fed is an interactive map that shows you how likely you would be to survive a zombie apocalypse in any given location and whether it would make sense to move to a different close-by location. It combines data about publicly available sources for food and potable water, shelter locations and population density, the later serving as a proxy for the amount of zombies in a given area. 
+The Walking Fed is (will be) an interactive map that shows you how likely you would be to survive a zombie apocalypse in any given location and whether it would make sense to move to a different close-by location. It combines data about publicly available sources for food and potable water, and population density, the later serving as a proxy for the amount of zombies in a given area. 
 
 ## Project Objectives
 
@@ -110,6 +110,27 @@ The pipeline can be triggered again at any time: files already downloaded or loa
 
 On Linux, if Airflow cannot write to `data/` or `logs/`, add `AIRFLOW_UID=<output of id -u>` to `.env`.
 
+#### Other useful commands
+Inspect docker containers:
+```
+docker compose ps
+```
+
+Airflow logs:
+```
+docker compose ligs -f airflow
+```
+
+Shutdown:
+```
+docker compose down
+```
+
+Shutdown and remove volumes/stored data: (useful for clean reruns)
+```
+docker compose down -v
+```
+
 ### Environment variables
 
 Set in `.env` , with a template: `.env.example`:
@@ -146,7 +167,7 @@ Each source file is stored under `data/raw/<source>/<file date>/`, so a run is p
 
 ## Airflow DAG
 
-One DAG with four task groups with all in all 21 tasks. Each source has its own branch (download → file check → landing → bronze → data quality check); dbt starts only when the four bronze checks have passed.
+One DAG, four task groups, 23 tasks. Each source has its own branch (download → file check → landing → bronze → data quality check); dbt starts only when the four bronze checks have passed, then runs layer by layer: silver is built and tested before gold is built and tested.
 
 ![Airflow DAG](./images/airflow_dag.png)
 
