@@ -214,12 +214,20 @@ with DAG(
             python_callable=lambda **c: run("quality.check_communes_bronze")(communes_file(c["params"])))
 
     with TaskGroup("dbt") as dbt:
-        # Silver and gold are rebuilt; the gold facts and the water dimension are incremental
-        dbt_run = BashOperator(task_id="dbt_run", bash_command=DBT_COMMAND.format(command="run"))
-        dbt_test = BashOperator(task_id="dbt_test", bash_command=DBT_COMMAND.format(command="test"))
+        # One task per layer and per step: gold is only built once silver has passed its tests.
+        # The gold facts and the water dimension are incremental.
+        dbt_run_silver = BashOperator(task_id="dbt_run_silver",
+                                      bash_command=DBT_COMMAND.format(command="run --select path:models/silver"))
+        dbt_test_silver = BashOperator(task_id="dbt_test_silver",
+                                       bash_command=DBT_COMMAND.format(command="test --select path:models/silver"))
+        dbt_run_gold = BashOperator(task_id="dbt_run_gold",
+                                    bash_command=DBT_COMMAND.format(command="run --select path:models/gold"))
+        dbt_test_gold = BashOperator(task_id="dbt_test_gold",
+                                     bash_command=DBT_COMMAND.format(command="test --select path:models/gold"))
 
     water_download >> water_check >> water_mongo >> water_bronze >> water_quality
     ghsl_download >> ghsl_check >> ghsl_parquet_task >> population_bronze >> population_quality
     fruit_download >> fruit_check >> fruit_mongo >> fruit_bronze >> fruit_quality
     communes_download >> communes_check >> communes_bronze >> communes_quality
-    [water_quality, population_quality, fruit_quality, communes_quality] >> dbt_run >> dbt_test
+    [water_quality, population_quality, fruit_quality, communes_quality] >> dbt_run_silver
+    dbt_run_silver >> dbt_test_silver >> dbt_run_gold >> dbt_test_gold
