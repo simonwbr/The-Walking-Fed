@@ -334,6 +334,7 @@ dbt/                           dbt project: silver and gold models, macros, test
 sql/business_questions.sql     analytical queries (Q1-Q5, KPIs)
 docker/airflow/                Airflow image (Dockerfile, requirements)
 docker-compose.yml             services
+notebooks                      Notebook to test-run a part of the application
 .env.example                   environment template
 ```
 
