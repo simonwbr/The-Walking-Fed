@@ -261,7 +261,7 @@ By category: nut 38,455; other 23,959; leaves and flowers 17,905; tree fruit 15,
 | 3577018429 | Lyon | 45.7601 | 4.8507 | 22,681 | 1.23 | |
 | 3577018428 | Lyon | 45.7601 | 4.8383 | 15,161 | 0.00 | you are here |
 
-Flee: the tile to the north-west has a higher score.
+Flee: the tile to the north-west has a higher score. (1000001 less as tile_id)
 
 **Q4. Which city is the safest in France?** (cities with at least 5 tiles)
 
