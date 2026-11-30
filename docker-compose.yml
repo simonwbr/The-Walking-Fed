@@ -72,16 +72,20 @@ services:
       test: ["CMD-SHELL", "pg_isready -U airflow"]
       interval: 5s
       retries: 10
-
   airflow-init:
     <<: *airflow-common
+    # Runs once, as root: sets up the Airflow database and the admin user, then gives the shared
+    # folders to the Airflow user (AIRFLOW_UID on Linux, 50000 otherwise), so that the scheduler
+    # can write logs, data files and dbt artifacts even if Docker created the folders as root.
+    user: "0:0"
     command: >
       bash -c "airflow db migrate &&
-      (airflow users create --username ${AIRFLOW_ADMIN_USER} --password ${AIRFLOW_ADMIN_PASSWORD} --firstname Admin --lastname User --role Admin --email admin@example.com || true)"
+      (airflow users create --username ${AIRFLOW_ADMIN_USER} --password ${AIRFLOW_ADMIN_PASSWORD} --firstname Admin --lastname User --role Admin --email admin@example.com || true) &&
+      mkdir -p /opt/airflow/logs /opt/airflow/data &&
+      (chown -R ${AIRFLOW_UID:-50000}:0 /opt/airflow/logs /opt/airflow/data /opt/airflow/dbt || true)"
     depends_on:
       airflow-db:
         condition: service_healthy
-
   airflow-scheduler:
     <<: *airflow-common
     command: scheduler
