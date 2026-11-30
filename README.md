@@ -51,7 +51,7 @@ flowchart LR
     B --> S --> G
 ```
 
-Everything is orchestrated by one Airflow DAG, `walking_fed_pipeline`, and runs in Docker Compose.
+Everything is orchestrated by one Airflow DAG, `walking_fed_pipeline`, and it runs in Docker Compose.
 
 | Lifecycle stage | Tool | Role |
 |---|---|---|
@@ -61,7 +61,7 @@ Everything is orchestrated by one Airflow DAG, `walking_fed_pipeline`, and runs 
 | Bronze | PostgreSQL 16 + PostGIS 3.4, Python | Raw tables, one version per source file |
 | Silver, gold | dbt 1.12 (dbt-postgres 1.9) | Cleaning, spatial integration, star schema, tests |
 
-Changes from Project 1: the production zone is PostgreSQL instead of DuckDB (the course requires Postgres and dbt), Redis and Neo4j are not used, GHSL is used at 1 km instead of 100 m (all of France at 100 m is about 55 million cells), and the french-geojson commune boundaries were added to give each tile its city.
+Changes from the first assignment: the production zone is PostgreSQL instead of DuckDB, we are not using Redis and Neo4j, GHSL is used at 1 km instead of 100 m (all of France at 100 m was about 55 million cells), and the french-geojson commune boundaries were added to give each tile its city.
 
 ## Requirements
 
@@ -112,7 +112,7 @@ On Linux, if Airflow cannot write to `data/` or `logs/`, add `AIRFLOW_UID=<outpu
 
 ### Environment variables
 
-Set in `.env` (template: `.env.example`, never commit `.env`):
+Set in `.env` , with a template: `.env.example`:
 
 | Variable | Used by | Meaning |
 |---|---|---|
@@ -146,7 +146,7 @@ Each source file is stored under `data/raw/<source>/<file date>/`, so a run is p
 
 ## Airflow DAG
 
-One DAG, four task groups, 21 tasks. Each source has its own branch (download → file check → landing → bronze → data quality check); dbt starts only when the four bronze checks have passed.
+One DAG with four task groups with all in all 21 tasks. Each source has its own branch (download → file check → landing → bronze → data quality check); dbt starts only when the four bronze checks have passed.
 
 ![Airflow DAG](./images/airflow_dag.png)
 
@@ -227,7 +227,7 @@ erDiagram
 
 ## Results
 
-Queries: [`sql/business_questions.sql`](sql/business_questions.sql). Results of the run of 27 November 2026 (548,399 tiles, 105,693 fruit resources, 35,248 water points).
+Queries: [`sql/business_questions.sql`](sql/business_questions.sql). Results of a run the 27 November 2026.
 
 **Q1. Are highly populated areas safer than rural areas?** (threshold: 1,500 inhabitants per km²)
 
@@ -236,7 +236,7 @@ Queries: [`sql/business_questions.sql`](sql/business_questions.sql). Results of 
 | highly_populated | 7,954 | 0.69 | 10.0 |
 | low_population | 540,445 | 0.01 | 0.1 |
 
-Dense areas score higher, but mainly because Falling Fruit is made of city tree inventories: only 0.1% of rural tiles have recorded food and water at all.
+Higher populated areas score higher 
 
 **Q2. What is the most prevalent food type in France?**
 
