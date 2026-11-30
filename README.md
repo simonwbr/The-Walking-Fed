@@ -146,7 +146,7 @@ Each source file is stored under `data/raw/<source>/<file date>/`, so a run is p
 
 ## Airflow DAG
 
-One DAG with four task groups with all in all 21 tasks. Each source has its own branch (download → file check → landing → bronze → data quality check); dbt starts only when the four bronze checks have passed.
+One DAG, four task groups, 23 tasks. Each source has its own branch (download → file check → landing → bronze → data quality check); dbt starts only when the four bronze checks have passed, then runs layer by layer: silver is built and tested before gold is built and tested.
 
 ![Airflow DAG](./images/airflow_dag.png)
 
