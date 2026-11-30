@@ -118,7 +118,7 @@ docker compose ps
 
 Airflow logs:
 ```
-docker compose ligs -f airflow
+docker compose logs -f airflow-scheduler
 ```
 
 Shutdown:
