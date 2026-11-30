@@ -4,6 +4,9 @@ name: walking-fed
 x-airflow-common: &airflow-common
   build: ./docker/airflow
   image: walking-fed-airflow:2.10.5
+  # On Linux, run Airflow as the host user (AIRFLOW_UID in .env) so it can write to data/, logs/ and dbt/.
+  # 50000 is the default airflow user of the image (Windows and macOS).
+  user: "${AIRFLOW_UID:-50000}:0"
   environment:
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD}@airflow-db:5432/airflow
