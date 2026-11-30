@@ -110,6 +110,12 @@ The pipeline can be triggered again at any time: files already downloaded or loa
 
 On Linux, if Airflow cannot write to `data/` or `logs/`, add `AIRFLOW_UID=<output of id -u>` to `.env`.
 
+#### Other commands
+Inspect docker containers:
+```
+docker compose ps
+```
+
 ### Environment variables
 
 Set in `.env` , with a template: `.env.example`:
