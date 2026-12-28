@@ -1,4 +1,8 @@
-{{ config(indexes=[{'columns': ['geom'], 'type': 'gist'}]) }}
+{{ config(indexes=[
+    {'columns': ['geom'], 'type': 'gist'},
+    {'columns': ['grid_row', 'grid_col']},
+    {'columns': ['tile_id']}
+]) }}
 
 -- One row per 1 km population cell whose centre lies in a French commune.
 -- Cells outside France (sea, neighbouring countries) are dropped by the join.

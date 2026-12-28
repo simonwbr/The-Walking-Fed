@@ -4,7 +4,7 @@ name: walking-fed
 x-airflow-common: &airflow-common
   build: ./docker/airflow
   image: walking-fed-airflow:2.10.5
-  # On Linux, run Airflow as the host user (AIRFLOW_UID in .env) so it can write to data/, logs/ and dbt/.
+  # On Linux, run Airflow as the host user (AIRFLOW_UID in .env) so it can write to data/ and dbt/.
   # 50000 is the default airflow user of the image (Windows and macOS).
   user: "${AIRFLOW_UID:-50000}:0"
   environment:
@@ -24,7 +24,7 @@ x-airflow-common: &airflow-common
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
   volumes:
     - ./dags:/opt/airflow/dags
-    - ./logs:/opt/airflow/logs
+    - airflow-logs:/opt/airflow/logs
     - ./src:/opt/airflow/src
     - ./data:/opt/airflow/data
     - ./dbt:/opt/airflow/dbt
@@ -112,7 +112,55 @@ services:
       interval: 10s
       retries: 10
 
+  dashboard-init:
+    build: ./dashboard
+    image: walking-fed-dashboard
+    command: ["python", "provision_reader.py"]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: walking_fed
+      POSTGRES_ADMIN_USER: ${POSTGRES_USER}
+      POSTGRES_ADMIN_PASSWORD: ${POSTGRES_PASSWORD}
+      DASHBOARD_DB_USER: ${DASHBOARD_DB_USER:-walkingfed_dashboard}
+      DASHBOARD_DB_PASSWORD: ${DASHBOARD_DB_PASSWORD:-dashboard}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  dashboard:
+    build: ./dashboard
+    image: walking-fed-dashboard
+    command:
+      - streamlit
+      - run
+      - app.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+      - --browser.gatherUsageStats=false
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: walking_fed
+      DASHBOARD_DB_USER: ${DASHBOARD_DB_USER:-walkingfed_dashboard}
+      DASHBOARD_DB_PASSWORD: ${DASHBOARD_DB_PASSWORD:-dashboard}
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-8501}:8501"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      dashboard-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=2)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
 volumes:
   postgres-data:
   mongo-data:
   airflow-db-data:
+  airflow-logs:

@@ -57,9 +57,10 @@ Everything is orchestrated by one Airflow DAG, `walking_fed_pipeline`, and it ru
 |---|---|---|
 | Orchestration | Airflow 2.10.5 (LocalExecutor) | Downloads, loads, checks, then runs dbt |
 | Environment | Docker Compose | Same services on every machine |
-| Landing zone | MongoDB 8.0, Parquet | Raw Falling Fruit and OSM documents; GHSL cells of the study area |
+| Landing zone | MongoDB 7.0, Parquet | Raw Falling Fruit and OSM documents; GHSL cells of the study area |
 | Bronze | PostgreSQL 16 + PostGIS 3.4, Python | Raw tables, one version per source file |
 | Silver, gold | dbt 1.12 (dbt-postgres 1.9) | Cleaning, spatial integration, star schema, tests |
+| Dashboard | Streamlit 1.42.2 | Survivability overview, commune rankings, and radius-based tile lookup |
 
 Changes from the first assignment: the production zone is PostgreSQL instead of DuckDB, we are not using Redis and Neo4j, GHSL is used at 1 km instead of 100 m (all of France at 100 m was about 55 million cells), and the french-geojson commune boundaries were added to give each tile its city.
 
@@ -74,7 +75,7 @@ Everything else is installed in the containers, with pinned versions:
 | Component | Version |
 |---|---|
 | `postgis/postgis` | 16-3.4 |
-| `mongo` | 8.0 |
+| `mongo` | 7.0 |
 | `postgres` (Airflow metadata) | 16 |
 | `apache/airflow` | 2.10.5-python3.11, with the official constraints file |
 | Python packages (Airflow image) | `pymongo`, `pyarrow`, `rasterio==1.4.3` (`docker/airflow/requirements.txt`) |
@@ -86,19 +87,27 @@ Everything else is installed in the containers, with pinned versions:
    ```
    git clone https://github.com/simonwbr/The-Walking-Fed.git
    cd The-Walking-Fed
-   git checkout assignment-2-younes
+   git checkout main
    ```
-2. Create the environment file from the template (change the passwords if you like):
+2. Create the environment file from the template. The sample credentials are for local development; change them before exposing services beyond your machine:
    ```
    cp .env.example .env
    ```
+   On Linux only, before the first `docker compose up`, create the data folder and run Airflow as your own user:
+   ```
+   mkdir -p data
+   printf "\nAIRFLOW_UID=%s" "$(id -u)" >> .env
+   ```
+   (Windows and macOS: nothing to do.)
+   Airflow task logs are kept in a Docker-managed volume so run IDs work across Windows and Linux filesystems.
 3. Build the Airflow image and start all services:
    ```
    docker compose up -d --build
    ```
-4. Open Airflow at http://localhost:8080 and log in with `AIRFLOW_ADMIN_USER` / `AIRFLOW_ADMIN_PASSWORD` from `.env`.
-5. Unpause `walking_fed_pipeline` and trigger it (▶ → *Trigger DAG*). The default parameters work as they are. The first run takes 10 to 20 minutes, mostly to download GHSL.
-6. When every task is green, run the analytical queries:
+4. Open the dashboard at http://localhost:8501. Before the first successful pipeline run it will report that the gold tables are not ready yet. In **Check a location**, choose a radius from 1 to 100 km; the move recommendation uses straight-line, center-to-center distances, not travel routes. The full-France score overlay supports continuous zoom from local detail to the national view, rasterizes tile footprints before smoothing to avoid projection gaps, and uses a subdued slate tone for zero-score tiles so positive scores remain distinguishable; recommendations remain limited to the selected radius.
+5. Open Airflow at http://localhost:8080 and log in with `AIRFLOW_ADMIN_USER` / `AIRFLOW_ADMIN_PASSWORD` from `.env`.
+6. Unpause `walking_fed_pipeline` and trigger it (▶ → *Trigger DAG*). The default parameters work as they are. The first run takes 10 to 20 minutes, mostly to download GHSL. The dashboard updates from the gold tables when the run finishes.
+7. When every task is green, run the analytical queries:
    ```
    # Linux / macOS
    docker compose exec -T postgres psql -U walkingfed -d walking_fed < sql/business_questions.sql
@@ -107,13 +116,6 @@ Everything else is installed in the containers, with pinned versions:
    ```
 
 The pipeline can be triggered again at any time: files already downloaded or loaded are skipped (SHA-256 of each file), and no duplicate is created.
-
-On Linux only, before the first `docker compose up`, create the shared folders and run Airflow as your own user:
-```
-mkdir -p data logs
-echo "AIRFLOW_UID=$(id -u)" >> .env
-```
-(Windows and macOS: nothing to do.)
 
 #### Other useful commands
 Inspect docker containers:
@@ -147,6 +149,8 @@ Set in `.env` , with a template: `.env.example`:
 | `AIRFLOW_DB_PASSWORD` | Airflow metadata database | |
 | `AIRFLOW_SECRET_KEY` | Airflow webserver | Any long random string |
 | `AIRFLOW_ADMIN_USER`, `AIRFLOW_ADMIN_PASSWORD` | Airflow | Web UI login created at start-up |
+| `DASHBOARD_DB_USER`, `DASHBOARD_DB_PASSWORD` | Dashboard | Read-only PostgreSQL role provisioned by Compose |
+| `DASHBOARD_PORT` | Dashboard | Host port, default `8501` |
 
 Set in `docker-compose.yml` for the Airflow containers:
 

@@ -1,3 +1,5 @@
+{{ config(indexes=[{'columns': ['tile_id']}]) }}
+
 -- DIM_TILES: one row per 1 km tile of metropolitan France, SCD type 1.
 -- Binds the two fact tables and carries the precomputed survivability score.
 {% set fw = var('fruit_quality_weights') %}
