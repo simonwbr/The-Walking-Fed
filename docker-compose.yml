@@ -145,6 +145,9 @@ services:
       POSTGRES_DB: walking_fed
       DASHBOARD_DB_USER: ${DASHBOARD_DB_USER:-walkingfed_dashboard}
       DASHBOARD_DB_PASSWORD: ${DASHBOARD_DB_PASSWORD:-dashboard}
+      # The map uses CARTO base maps, which need no token; a placeholder stops Streamlit
+      # from fetching a Mapbox token from the internet before drawing any map
+      STREAMLIT_MAPBOX_TOKEN: not-needed-carto-basemap
     ports:
       - "127.0.0.1:${DASHBOARD_PORT:-8501}:8501"
     depends_on:

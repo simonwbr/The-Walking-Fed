@@ -60,7 +60,7 @@ Everything is orchestrated by one Airflow DAG, `walking_fed_pipeline`, and it ru
 | Landing zone | MongoDB 7.0, Parquet | Raw Falling Fruit and OSM documents; GHSL cells of the study area |
 | Bronze | PostgreSQL 16 + PostGIS 3.4, Python | Raw tables, one version per source file |
 | Silver, gold | dbt 1.12 (dbt-postgres 1.9) | Cleaning, spatial integration, star schema, tests |
-| Dashboard | Streamlit 1.42.2 | Survivability overview, commune rankings, and radius-based tile lookup |
+| Dashboard | Streamlit 1.42.2 | Survivability map of France (clickable 1 km tiles), city search, stay-or-flee advice, commune rankings |
 
 Changes from the first assignment: the production zone is PostgreSQL instead of DuckDB, we are not using Redis and Neo4j, GHSL is used at 1 km instead of 100 m (all of France at 100 m was about 55 million cells), and the french-geojson commune boundaries were added to give each tile its city.
 
@@ -78,7 +78,7 @@ Everything else is installed in the containers, with pinned versions:
 | `mongo` | 7.0 |
 | `postgres` (Airflow metadata) | 16 |
 | `apache/airflow` | 2.10.5-python3.11, with the official constraints file |
-| Python packages (Airflow image) | `pymongo`, `pyarrow`, `rasterio==1.4.3` (`docker/airflow/requirements.txt`) |
+| Python packages (Airflow image) | `pymongo`, `pyarrow`, `rasterio==1.4.4` (`docker/airflow/requirements.txt`) |
 | dbt (separate virtual environment in the Airflow image) | `dbt-core==1.12.7`, `dbt-postgres==1.9.0` |
 
 ## How to Run the Project
@@ -104,7 +104,11 @@ Everything else is installed in the containers, with pinned versions:
    ```
    docker compose up -d --build
    ```
-4. Open the dashboard at http://localhost:8501. Before the first successful pipeline run it will report that the gold tables are not ready yet. In **Check a location**, choose a radius from 1 to 100 km; the move recommendation uses straight-line, center-to-center distances, not travel routes. The full-France score overlay supports continuous zoom from local detail to the national view, rasterizes tile footprints before smoothing to avoid projection gaps, and uses a subdued slate tone for zero-score tiles so positive scores remain distinguishable; recommendations remain limited to the selected radius.
+4. Open the dashboard at http://localhost:8501. Before the first successful pipeline run it will report that the gold tables are not ready yet. In the **Map** tab:
+   - **Search a city** (accents, case and "St"/"Saint" are ignored; homonyms show their département), or type coordinates, to select a point.
+   - The map zooms on the selected point. Each 1 km tile within 30 km is clickable: its card shows the score, its water, food and zombie-threat parts, the nearest water and fruit, and a warning where Falling Fruit has no data nearby.
+   - Turn on **Show all of France** for the national view, then click anywhere to move there. Tiles are drawn with their exact outline (no smoothing); score 0 is slate, positive scores go from red to green.
+   - The stay-or-flee advice compares the selected tile with every tile within the chosen radius (1 to 100 km, straight-line, centre to centre).
 5. Open Airflow at http://localhost:8080 and log in with `AIRFLOW_ADMIN_USER` / `AIRFLOW_ADMIN_PASSWORD` from `.env`.
 6. Unpause `walking_fed_pipeline` and trigger it (▶ → *Trigger DAG*). The default parameters work as they are. The first run takes 10 to 20 minutes, mostly to download GHSL. The dashboard updates from the gold tables when the run finishes.
 7. When every task is green, run the analytical queries:
@@ -200,7 +204,8 @@ Data quality checks (a failed check fails the task and stops the pipeline before
 
 - **Silver** (`silver` schema): `silver_water`, `silver_tiles`, `silver_communes`, `silver_fruit`, `silver_fruit_types`. Latest file only, deduplicated, typed, with PostGIS geometries (GIST indexes). Each tile gets its commune by a point-in-polygon join; each fruit and water point gets its `tile_id` with the same grid formula as the population (macro `tile_id`).
 - **Gold** (`gold` schema): the star schema of Project 1, unchanged. `fact_fruit`, `fact_water` and `dim_water_resource` are **incremental** (only new or changed rows are written; rows that disappeared from the latest file are removed), `dim_tiles` is rebuilt because its score depends on all resources.
-- **Tests**: about 50 tests (unique, not null, accepted values, relationships between facts and dimensions, survivability score between 0 and 100). Documentation in `dbt/models/silver/schema.yml` and `dbt/models/gold/schema.yml`.
+  Next to the star schema: `gold_tile_scores` (the score of each tile and its parts, read by `dim_tiles`) and, for the dashboard, `gold_map_coarse` (10 km cells) and `gold_map_communes` (city search).
+- **Tests**: about 60 tests (unique, not null, accepted values, relationships between facts and dimensions, survivability score between 0 and 100, and a warning if fewer than 5% of tiles get a positive score). Documentation in `dbt/models/silver/schema.yml` and `dbt/models/gold/schema.yml`.
 
 ### Data model (gold)
 
@@ -253,15 +258,18 @@ erDiagram
 - `tile_id` = `grid_row * 1,000,000 + grid_col` of the GHSL world grid, so the neighbours of a tile are `tile_id ± 1` (west, east) and `tile_id ± 1,000,000` (north, south).
 - Fruit `category` and `quality` come from the genus: good = fruits, berries and real nuts (walnut, hazel, chestnut); medium = acorns, beech nuts, linden leaves and flowers; bad = little food value (ash seeds, maple sap...).
 - Water `quality` counts three criteria: free, outdoors, updated on OpenStreetMap in the last 5 years (3 = good, 2 = medium, 0-1 = bad).
-- `survivability_score` (0 to 100) = `100 × √(food score × water score) × (1 − zombie threat)`, where each score is `x / (x + half)`: food and water are both needed, and more inhabitants means more zombies. The weights and half-saturation constants are dbt variables in `dbt_project.yml`.
+- `survivability_score` (0 to 100) = `100 × water × (0.5 + 0.5 × food) × (1 − zombie threat)`, computed in `gold_tile_scores`:
+  - **Walking distance**: a fruit or water point counts for every tile within 5 km of it, weighted by `exp(−distance / 2 km)` (1 km: 0.61, 3 km: 0.22). Each tile with resources spreads them to its neighbours on the grid (`tile_id ± 1`, `± 1,000,000`).
+  - **Water is required, food is a bonus**: people last about 3 days without water but weeks without food. A tile with water nearby but no recorded fruit keeps half of its score; a tile with no water within 5 km scores 0. This replaces `√(food × water)`, which needed both in the same 1 km tile and left about 99.7% of France at 0, mostly because Falling Fruit only covers city tree inventories.
+  - Each part is `x / (x + half)`; the zombie threat is `population / (population + 1,000)`. All constants (radius, decay, weights, half-saturations, food share) are dbt variables in `dbt_project.yml`.
 
 ## Results
 
-Queries: [`sql/business_questions.sql`](sql/business_questions.sql). Results of a run the 27 November 2026.
+Queries: [`sql/business_questions.sql`](sql/business_questions.sql). Results of a run the 27 November 2026, **with the previous score** (`√(food × water)` in the same tile). Run `sql/business_questions.sql` again after the pipeline to get the results of the walking-distance score.
 
 **Q1. Are highly populated areas safer than rural areas?** (threshold: 1,500 inhabitants per km²)
 
-| population_group | tiles | avg_survivability_score | % tiles with food and water |
+| population_group | tiles | avg_survivability_score | % tiles with a positive score |
 |---|---:|---:|---:|
 | highly_populated | 7,954 | 0.69 | 10.0 |
 | low_population | 540,445 | 0.01 | 0.1 |

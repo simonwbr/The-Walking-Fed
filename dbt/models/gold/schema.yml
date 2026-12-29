@@ -76,7 +76,7 @@ models:
         description: Inhabitants in the tile (1 km2), i.e. population density per km2 (GHSL).
         data_tests: [not_null]
       - name: survivability_score
-        description: "0 to 100. 100 x sqrt(food score x water score) x (1 - zombie threat), see dbt_project.yml vars."
+        description: "0 to 100, computed in gold_tile_scores: 100 x water x (food_base_share + (1 - food_base_share) x food) x (1 - zombie threat), with food and water counted within walking distance (see dbt_project.yml vars)."
         data_tests: [not_null]
 
   - name: fact_fruit
@@ -133,3 +133,56 @@ models:
               arguments:
                 to: ref('dim_source')
                 field: source_id
+
+  - name: gold_tile_scores
+    description: >
+      Survivability score of every 1 km tile and its parts. Food and water are counted within
+      walking distance (access_radius_km), weighted by exp(-distance / access_decay_km).
+      Water is required, food is a bonus. Used by dim_tiles and by the dashboard.
+    columns:
+      - name: tile_id
+        description: Same tile id as dim_tiles.
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('silver_tiles')
+                field: tile_id
+      - name: food_access
+        description: Fruit resources within walking distance, weighted by quality and distance.
+      - name: water_access
+        description: Water points within walking distance, weighted by quality and distance.
+      - name: nearest_food_km
+        description: Distance between tile centres to the nearest tile with fruit, if within access_radius_km (else null).
+      - name: nearest_water_km
+        description: Distance between tile centres to the nearest tile with a water point, if within access_radius_km (else null).
+      - name: food_score
+        description: 0 to 1, food_access / (food_access + food_half_saturation).
+      - name: water_score
+        description: 0 to 1, water_access / (water_access + water_half_saturation).
+      - name: zombie_threat
+        description: 0 to 1, population / (population + zombie_half_population).
+      - name: has_fruit_data_nearby
+        description: False when Falling Fruit has no tree within walking distance (often missing data rather than no fruit).
+      - name: survivability_score
+        description: 0 to 100.
+        data_tests: [not_null]
+
+  - name: gold_map_coarse
+    description: Dashboard map - 10 x 10 km cells over the tiles, clickable on the France-wide map.
+    columns:
+      - name: coarse_row
+        description: floor(grid_row / 10).
+        data_tests: [not_null]
+      - name: coarse_col
+        description: floor(grid_col / 10).
+        data_tests: [not_null]
+
+  - name: gold_map_communes
+    description: Dashboard search - one row per commune, with a point to centre the map and its score summary.
+    columns:
+      - name: commune_code
+        data_tests: [unique, not_null]
+      - name: commune_name
+        data_tests: [not_null]

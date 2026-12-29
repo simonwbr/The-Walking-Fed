@@ -7,7 +7,7 @@ SELECT
     CASE WHEN population > 1500 THEN 'highly_populated' ELSE 'low_population' END AS population_group,
     COUNT(*) AS tiles,
     ROUND(AVG(survivability_score)::numeric, 2) AS avg_survivability_score,
-    ROUND(100.0 * AVG(CASE WHEN survivability_score > 0 THEN 1 ELSE 0 END), 1) AS pct_tiles_with_food_and_water
+    ROUND(100.0 * AVG(CASE WHEN survivability_score > 0 THEN 1 ELSE 0 END), 1) AS pct_tiles_with_positive_score
 FROM gold.dim_tiles
 WHERE country = 'France'
 GROUP BY population_group

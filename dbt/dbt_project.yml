@@ -14,10 +14,19 @@ vars:
   # Survivability score (gold.dim_tiles): weight of a resource by its quality
   fruit_quality_weights: {"good": 1.0, "medium": 0.5, "bad": 0.1}
   water_quality_weights: {"good": 1.0, "medium": 0.6, "bad": 0.3}
+  # Walking distance: a resource counts for every tile within access_radius_km of it,
+  # with a weight exp(-distance / access_decay_km) (1 km: 0.61, 3 km: 0.22, 5 km: 0.08)
+  access_radius_km: 5
+  access_decay_km: 2
   # Half-saturation constants: amount giving half of the maximum effect
-  food_half_saturation: 10        # weighted fruit resources in a tile for a food score of 0.5
-  water_half_saturation: 1        # weighted water points in a tile for a water score of 0.5
+  food_half_saturation: 10        # weighted fruit resources within walking distance for a food score of 0.5
+  water_half_saturation: 1        # weighted water points within walking distance for a water score of 0.5
   zombie_half_population: 1000    # inhabitants (future zombies) in a tile for a threat of 0.5
+  # Water is required (days without it), food is a bonus (weeks without it):
+  # a tile with water but no fruit nearby keeps this share of the score
+  food_base_share: 0.5
+  # Data test (warning only): expected minimum share of tiles with a positive score
+  min_positive_tile_share: 0.05
 
 # PostGIS is needed by the spatial models
 on-run-start:
