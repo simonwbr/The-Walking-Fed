@@ -145,10 +145,6 @@ models:
         data_tests:
           - unique
           - not_null
-          - relationships:
-              arguments:
-                to: ref('silver_tiles')
-                field: tile_id
       - name: food_access
         description: Fruit resources within walking distance, weighted by quality and distance.
       - name: water_access

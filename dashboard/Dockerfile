@@ -6,6 +6,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app.py provision_reader.py ./
+COPY survival_map ./survival_map
 
 EXPOSE 8501
 

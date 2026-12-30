@@ -104,10 +104,10 @@ Everything else is installed in the containers, with pinned versions:
    ```
    docker compose up -d --build
    ```
-4. Open the dashboard at http://localhost:8501. Before the first successful pipeline run it will report that the gold tables are not ready yet. In the **Map** tab:
-   - **Search a city** (accents, case and "St"/"Saint" are ignored; homonyms show their département), or type coordinates, to select a point.
-   - The map zooms on the selected point. Each 1 km tile within 30 km is clickable: its card shows the score, its water, food and zombie-threat parts, the nearest water and fruit, and a warning where Falling Fruit has no data nearby.
-   - Turn on **Show all of France** for the national view, then click anywhere to move there. Tiles are drawn with their exact outline (no smoothing); score 0 is slate, positive scores go from red to green.
+4. Open the dashboard at http://localhost:8501. Before the first successful pipeline run it will report that the gold tables are not ready yet. The sidebar holds the search, the map settings and the ranking filters; the **Map** tab shows a colour key, the map, then the selected tile's card and the stay-or-flee advice. Two map versions are available for comparison (sidebar **Map version**, or the links http://localhost:8501/?map=a and http://localhost:8501/?map=b):
+   - **A · Streamlit map (pydeck)**: the map zooms on the selected point and each 1 km tile within 30 km is clickable. Turn on **Show all of France** for the national view, then click anywhere to move there. Every click reloads the map.
+   - **B · In-browser map (deck.gl + MapLibre)**: the browser loads every France tile once (about 2 MB), so hovering shows any tile's score instantly, zooming in draws the exact 1 km squares from zoom 8.5, and place names stay above the colours. A click only updates the card under the map; the map keeps its position. **FR** returns to all of France.
+   - In both, **Search a city** (accents, case and "St"/"Saint" are ignored; homonyms show their département), or type coordinates, to select a point. The card shows the score, its water, food and zombie-threat parts, the nearest water and fruit, and a warning where Falling Fruit has no data nearby. Score 0 is slate; positive scores go from red to green.
    - The stay-or-flee advice compares the selected tile with every tile within the chosen radius (1 to 100 km, straight-line, centre to centre).
 5. Open Airflow at http://localhost:8080 and log in with `AIRFLOW_ADMIN_USER` / `AIRFLOW_ADMIN_PASSWORD` from `.env`.
 6. Unpause `walking_fed_pipeline` and trigger it (▶ → *Trigger DAG*). The default parameters work as they are. The first run takes 10 to 20 minutes, mostly to download GHSL. The dashboard updates from the gold tables when the run finishes.

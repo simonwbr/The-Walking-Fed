@@ -2,10 +2,15 @@
 
 from contextlib import closing
 import base64
+import hashlib
 from io import BytesIO
+import json
 import math
 import os
+from pathlib import Path
+import struct
 import unicodedata
+import zlib
 
 import numpy as np
 import pandas as pd
@@ -13,6 +18,7 @@ from PIL import Image
 import psycopg2
 import pydeck as pdk
 import streamlit as st
+import streamlit.components.v1 as components
 from pydeck.types import String
 
 # ---------------------------------------------------------------------------
@@ -23,6 +29,14 @@ GRID_X0, GRID_Y0, CELL_M = -18_041_000.0, 9_000_000.0, 1_000.0
 COARSE_FACTOR = 10            # gold_map_coarse groups 10 x 10 tiles
 ZONE_RADIUS_KM = 30           # clickable 1 km tiles are drawn within this distance of the selected point
 OVERLAY_PIXEL_M = 500.0       # France-wide image: one pixel per 500 m (about 3 x 3 pixels per tile)
+MAP_HEIGHT = 720
+NO_TILE = 65535               # "no tile here" in the browser map's uint16 planes
+
+# Map B: deck.gl + MapLibre running in the browser (dashboard/survival_map). Its data is written
+# as files next to the component, so that a rerun does not send the tiles to the browser again.
+BROWSER_MAP_DIR = Path(__file__).parent / "survival_map"
+BROWSER_DATA_DIR = BROWSER_MAP_DIR / "data"
+browser_map = components.declare_component("survival_map", path=str(BROWSER_MAP_DIR))
 
 READY_SQL = """
 SELECT to_regclass('gold.dim_tiles') IS NOT NULL
@@ -61,6 +75,20 @@ SCORE_GRID_SQL = """
 SELECT grid_row, grid_col, survivability_score, longitude, latitude
 FROM gold.gold_tile_scores
 WHERE country = 'France'
+"""
+
+BROWSER_GRID_SQL = """
+SELECT grid_row, grid_col, survivability_score, water_score, food_score, population, commune_code
+FROM gold.gold_tile_scores
+WHERE country = 'France'
+"""
+
+TILE_SQL = """
+SELECT tile_id, grid_row, grid_col, city, departement_code, population, survivability_score,
+       food_score, water_score, zombie_threat, nearest_food_km, nearest_water_km,
+       has_fruit_data_nearby, longitude, latitude
+FROM gold.gold_tile_scores
+WHERE grid_row = %s AND grid_col = %s
 """
 
 ZONE_TILES_SQL = """
@@ -338,6 +366,74 @@ def zone_tiles(center_row: int, center_col: int) -> pd.DataFrame:
     return tiles.loc[in_disc].reset_index(drop=True)
 
 
+def tile_details(row: int, col: int) -> pd.Series | None:
+    tiles = query_frame(TILE_SQL, (row, col))
+    return None if tiles.empty else tiles.iloc[0]
+
+
+def write_browser_file(prefix: str, suffix: str, content: bytes) -> str:
+    """Write content as survival_map/data/<prefix>-<hash><suffix> (once) and return its URL in the component."""
+    name = f"{prefix}-{hashlib.sha1(content).hexdigest()[:16]}{suffix}"
+    BROWSER_DATA_DIR.mkdir(exist_ok=True)
+    target = BROWSER_DATA_DIR / name
+    if not target.exists():
+        temporary = target.with_suffix(".tmp")
+        temporary.write_bytes(content)
+        temporary.replace(target)
+        for old in BROWSER_DATA_DIR.glob(f"{prefix}-*{suffix}"):   # older versions of the data
+            if old != target:
+                old.unlink(missing_ok=True)
+    return f"data/{name}"
+
+
+@st.cache_data(ttl=3600, show_spinner="Packing the 1 km tiles for the browser map...")
+def browser_map_data() -> dict:
+    """Every France tile in one compressed file, so that map B can hover and draw without Python.
+
+    Layout (read by survival_map/survival-map.js), zlib-compressed: uint32 header length, header
+    JSON, padding to 2 bytes, then one plane per field over the grid's bounding box (rows x cols
+    cells): score x 10 (uint16, 65535 = no tile), commune index (uint16), population (uint16),
+    water % (uint8), food % (uint8).
+    """
+    tiles = query_frame(BROWSER_GRID_SQL)
+    names = communes()
+    image_uri, bounds, _, _, color_limit = france_score_overlay()
+
+    rows = tiles["grid_row"].to_numpy(dtype=np.int64)
+    cols = tiles["grid_col"].to_numpy(dtype=np.int64)
+    row0, col0 = int(rows.min()), int(cols.min())
+    height, width = int(rows.max()) - row0 + 1, int(cols.max()) - col0 + 1
+    cell = (rows - row0) * width + (cols - col0)
+
+    def plane(values, dtype, fill):
+        out = np.full(height * width, fill, dtype=dtype)
+        out[cell] = values
+        return out
+
+    commune_index = pd.Index(names["commune_code"]).get_indexer(tiles["commune_code"])
+    commune_index = np.where(commune_index < 0, NO_TILE, commune_index)
+    planes = [
+        plane(np.round(tiles["survivability_score"].to_numpy(dtype=np.float64) * 10), np.uint16, NO_TILE),
+        plane(commune_index, np.uint16, NO_TILE),
+        plane(np.clip(np.round(tiles["population"].to_numpy(dtype=np.float64)), 0, NO_TILE), np.uint16, 0),
+        plane(np.round(tiles["water_score"].to_numpy(dtype=np.float64) * 100), np.uint8, 0),
+        plane(np.round(tiles["food_score"].to_numpy(dtype=np.float64) * 100), np.uint8, 0),
+    ]
+    header = json.dumps({
+        "row0": row0, "col0": col0, "rows": height, "cols": width, "color_limit": color_limit,
+        "names": names["commune_name"].astype(str).tolist(),
+        "deps": names["departement_code"].astype(str).tolist(),
+    }, separators=(",", ":")).encode("utf-8")
+    blob = struct.pack("<I", len(header)) + header
+    blob += b"\0" * (len(blob) % 2)
+    blob += b"".join(p.astype(p.dtype.newbyteorder("<")).tobytes() for p in planes)
+    image = base64.b64decode(image_uri.split(",", 1)[1])
+    return {
+        "tiles_url": write_browser_file("tiles", ".bin", zlib.compress(blob, 6)),
+        "overlay": {"url": write_browser_file("overlay", ".png", image), "bounds": bounds},
+    }
+
+
 # ---------------------------------------------------------------------------
 # City search: accents, case, hyphens and "St" are ignored
 # ---------------------------------------------------------------------------
@@ -363,20 +459,29 @@ def search_communes(query: str, limit: int = 15) -> pd.DataFrame:
                              ascending=[True, True, False, True]).head(limit)
 
 
+
+
 # ---------------------------------------------------------------------------
 # Map selection state
 # ---------------------------------------------------------------------------
 DEFAULT_CENTER = (4.8357, 45.7640)   # Lyon, place Bellecour
+FRANCE_VIEW = {"longitude": 2.3, "latitude": 46.3, "zoom": 5.1}   # all of metropolitan France and Corsica
+MAP_VERSIONS = {
+    "a": "A · Streamlit map (pydeck)",
+    "b": "B · In-browser map (deck.gl + MapLibre)",
+}
 
 
-def set_center(longitude: float, latitude: float) -> None:
-    """Move the selected point; the map then zooms on it (leaves the France-wide view)."""
+def set_center(longitude: float, latitude: float, fly: bool = True) -> None:
+    """Move the selected point. Map A zooms on it; map B flies there when fly is True."""
     st.session_state["center"] = (float(longitude), float(latitude))
     st.session_state["show_france"] = False
+    if fly:
+        st.session_state["fly_nonce"] = st.session_state.get("fly_nonce", 0) + 1
 
 
 def apply_map_click() -> None:
-    """Read the last click on the map (kept by Streamlit under the chart's key) and act on it once."""
+    """Map A: read the last click (kept by Streamlit under the chart's key) and act on it once."""
     event = st.session_state.get("survival_map")
     objects = {}
     if event is not None:
@@ -392,6 +497,14 @@ def apply_map_click() -> None:
             st.session_state["last_click"] = signature
             set_center(obj["longitude"], obj["latitude"])
         return
+
+
+def apply_browser_click() -> None:
+    """Map B: the component returns the clicked tile; the map itself does not move."""
+    clicked = st.session_state.get("survival_map_b")
+    if clicked and clicked.get("click") != st.session_state.get("last_browser_click"):
+        st.session_state["last_browser_click"] = clicked["click"]
+        set_center(clicked["longitude"], clicked["latitude"], fly=False)
 
 
 def fmt_km(value) -> str:
@@ -437,8 +550,26 @@ def render_recommendation(longitude: float, latitude: float, radius_km: int) -> 
     return search_tiles
 
 
-def render_map(center: tuple[float, float]) -> pd.DataFrame:
-    image_uri, bounds, france_tile_count, zero_score_tiles, color_limit = france_score_overlay()
+def render_legend(color_limit: float, france_tile_count: int, zero_score_tiles: int) -> None:
+    """One colour key for both maps (same colours as score_colors)."""
+    stops = ", ".join(f"rgb({r:.0f},{g:.0f},{b:.0f})" for r, g, b in PALETTE[1:])
+    slate = "rgb({:.0f},{:.0f},{:.0f})".format(*PALETTE[0])
+    st.markdown(
+        f"""<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;font-size:0.85rem;margin:0 0 6px">
+<span style="display:inline-flex;align-items:center;gap:6px">
+<span style="width:16px;height:12px;border-radius:2px;background:{slate}"></span>0 ({zero_score_tiles:,} tiles)</span>
+<span style="display:inline-flex;align-items:center;gap:6px">just above 0
+<span style="width:180px;height:12px;border-radius:2px;background:linear-gradient(90deg,{stops})"></span>
+{color_limit:.0f}+ / 100</span>
+<span style="opacity:0.7">{france_tile_count:,} tiles of 1 km · green from the 95th percentile of positive scores</span>
+</div>""",
+        unsafe_allow_html=True,
+    )
+
+
+def render_map_a(center: tuple[float, float]) -> None:
+    """Map A: pydeck inside Streamlit. Every click reruns the script and redraws the map."""
+    image_uri, bounds, _, _, color_limit = france_score_overlay()
     center_row, center_col = grid_cell(*center)
 
     national = st.session_state.get("show_france", False)
@@ -450,8 +581,8 @@ def render_map(center: tuple[float, float]) -> pd.DataFrame:
             image=String(image_uri),
             bounds=bounds,
             opacity=0.85,
-            # Show image pixels as sharp squares when zoomed in (no smoothing)
-            textureParameters={"minFilter": "nearest", "magFilter": "nearest"},
+            # Smooth when zoomed out (the default mipmaps), sharp pixels when zoomed in
+            textureParameters={"magFilter": "nearest"},
         ),
     ]
 
@@ -509,10 +640,8 @@ def render_map(center: tuple[float, float]) -> pd.DataFrame:
                 )
             )
 
-    view = pdk.ViewState(
-        longitude=2.4 if national else center[0],
-        latitude=46.6 if national else center[1],
-        zoom=5.0 if national else 10.0,
+    view = pdk.ViewState(**FRANCE_VIEW) if national else pdk.ViewState(
+        longitude=center[0], latitude=center[1], zoom=10.0
     )
     st.pydeck_chart(
         pdk.Deck(
@@ -524,33 +653,93 @@ def render_map(center: tuple[float, float]) -> pd.DataFrame:
             tooltip={"html": "<b>{label}</b><br/>{detail}"},
         ),
         use_container_width=True,
-        height=620,
+        height=MAP_HEIGHT,
         on_select="rerun",
         selection_mode="single-object",
         key="survival_map",
     )
     st.caption(
-        f"{france_tile_count:,} tiles of 1 km ({zero_score_tiles:,} at score 0, in slate). "
-        f"Colours go from red to green, green from {color_limit:.0f}/100 (95th percentile of positive scores). "
         f"Click a tile within {ZONE_RADIUS_KM} km of the selected point for its details, "
-        "or anywhere else on the map to move there."
+        "or anywhere else to move there. Each click reloads the map."
     )
-    return tiles
+
+
+def render_map_b(center: tuple[float, float]) -> None:
+    """Map B: deck.gl + MapLibre in the browser. Hover and zoom never call Python; a click does."""
+    files = browser_map_data()
+    row, col = grid_cell(*center)
+    nonce = st.session_state.get("fly_nonce", 0)
+    browser_map(
+        tiles_url=files["tiles_url"],
+        overlay=files["overlay"],
+        height=MAP_HEIGHT,
+        selected={"row": row, "col": col},
+        fly_to={"longitude": center[0], "latitude": center[1], "zoom": 10, "nonce": nonce} if nonce else None,
+        key="survival_map_b",
+        default=None,
+    )
+    st.caption(
+        "Hover any 1 km tile for its score, scroll to zoom (exact squares from zoom 8.5), "
+        "click a tile for its details below. FR button: back to all of France."
+    )
 
 
 # ---------------------------------------------------------------------------
 # Page
 # ---------------------------------------------------------------------------
 st.set_page_config(page_title="The Walking Fed", layout="wide")
-st.title("The Walking Fed")
-st.caption(
-    "Explore the modelled forageable food, public drinking water, and population "
-    "scores for metropolitan France. The survivability score is a heuristic, not "
-    "a probability of survival."
-)
+
+st.session_state.setdefault("center", DEFAULT_CENTER)
+st.session_state.setdefault("show_france", False)
+if "map_version" not in st.session_state:
+    wanted = str(st.query_params.get("map", "a")).lower()
+    st.session_state["map_version"] = MAP_VERSIONS.get(wanted, MAP_VERSIONS["a"])
+# Clicks are applied before any widget is drawn, so that they can update the widgets below
+apply_map_click()
+apply_browser_click()
 
 with st.sidebar:
-    st.header("Filters")
+    st.header("Find a place")
+    query = st.text_input("Search a city", placeholder="e.g. Lyon, Béziers, St-Étienne")
+    matches = search_communes(query) if query else pd.DataFrame()
+    if query and matches.empty:
+        st.caption("No commune matches this name.")
+    elif not matches.empty:
+        labels = [
+            f"{row.commune_name} ({row.departement_code})"
+            + ("" if pd.isna(row.average_score) else f" · average score {row.average_score:.1f}")
+            for row in matches.itertuples()
+        ]
+        choice = st.selectbox("Matching communes", range(len(labels)), format_func=lambda i: labels[i])
+        if st.button("Go to this commune", type="primary"):
+            picked = matches.iloc[choice]
+            set_center(picked["longitude"], picked["latitude"])
+            st.session_state["last_click"] = None
+            st.rerun()
+    with st.expander("Coordinates"):
+        with st.form("location-form"):
+            longitude = st.number_input(
+                "Longitude", min_value=-180.0, max_value=180.0,
+                value=float(st.session_state["center"][0]), step=0.01, format="%.4f",
+            )
+            latitude = st.number_input(
+                "Latitude", min_value=-90.0, max_value=90.0,
+                value=float(st.session_state["center"][1]), step=0.01, format="%.4f",
+            )
+            if st.form_submit_button("Check this location"):
+                set_center(longitude, latitude)
+                st.session_state["last_click"] = None
+                st.rerun()
+
+    st.header("Map")
+    version = st.radio("Map version", list(MAP_VERSIONS.values()), key="map_version")
+    is_browser_map = version == MAP_VERSIONS["b"]
+    st.query_params["map"] = "b" if is_browser_map else "a"
+    if not is_browser_map:
+        st.toggle("Show all of France", key="show_france")
+    radius_km = st.slider("Search radius for the stay-or-flee advice (km)", min_value=1, max_value=100, value=10)
+
+    st.header("Commune rankings")
     minimum_commune_tiles = st.slider("Minimum 1 km tiles in commune", min_value=1, max_value=25, value=5)
     minimum_commune_score = st.slider("Minimum average score", min_value=0.0, max_value=100.0, value=0.0, step=1.0)
     st.caption("Rankings show the 20 highest-scoring communes that match these filters.")
@@ -559,7 +748,15 @@ with st.sidebar:
         france_score_overlay.clear()
         coarse_cells.clear()
         communes.clear()
+        browser_map_data.clear()
         st.rerun()
+
+st.title("The Walking Fed")
+st.caption(
+    "Explore the modelled forageable food, public drinking water, and population "
+    "scores for metropolitan France. The survivability score is a heuristic, not "
+    "a probability of survival."
+)
 
 try:
     ready = bool(query_frame(READY_SQL).iloc[0]["ready"])
@@ -589,70 +786,34 @@ metric_columns[2].metric(
     f"{int(overview['tiles_with_score']):,} ({overview['tiles_with_score'] / overview['tile_count']:.0%})",
 )
 
-st.session_state.setdefault("center", DEFAULT_CENTER)
-st.session_state.setdefault("show_france", False)
-
 location_tab, overview_tab = st.tabs(["Map", "Commune rankings"])
 
 with location_tab:
-    apply_map_click()
-
-    search_column, coordinates_column = st.columns([3, 2])
-    with search_column:
-        query = st.text_input("Search a city", placeholder="e.g. Lyon, Béziers, St-Étienne")
-        matches = search_communes(query) if query else pd.DataFrame()
-        if query and matches.empty:
-            st.caption("No commune matches this name.")
-        elif not matches.empty:
-            labels = [
-                f"{row.commune_name} ({row.departement_code})"
-                + ("" if pd.isna(row.average_score) else f" · average score {row.average_score:.1f}")
-                for row in matches.itertuples()
-            ]
-            choice = st.selectbox("Matching communes", range(len(labels)), format_func=lambda i: labels[i])
-            if st.button("Go to this commune"):
-                picked = matches.iloc[choice]
-                set_center(picked["longitude"], picked["latitude"])
-                st.session_state["last_click"] = None
-                st.rerun()
-    with coordinates_column:
-        with st.form("location-form"):
-            coordinate_columns = st.columns(2)
-            longitude = coordinate_columns[0].number_input(
-                "Longitude", min_value=-180.0, max_value=180.0,
-                value=float(st.session_state["center"][0]), step=0.01, format="%.4f",
-            )
-            latitude = coordinate_columns[1].number_input(
-                "Latitude", min_value=-90.0, max_value=90.0,
-                value=float(st.session_state["center"][1]), step=0.01, format="%.4f",
-            )
-            if st.form_submit_button("Check this location"):
-                set_center(longitude, latitude)
-                st.session_state["last_click"] = None
-                st.rerun()
-
-    view_column, radius_column = st.columns([1, 2])
-    with view_column:
-        st.toggle("Show all of France", key="show_france")
-    with radius_column:
-        radius_km = st.slider("Search radius for the stay-or-flee advice (km)", min_value=1, max_value=100, value=10)
-
     center = st.session_state["center"]
-    map_column, card_column = st.columns([3, 2])
-    with map_column:
-        try:
-            tiles = render_map(center)
-        except psycopg2.Error as error:
-            st.error(f"Could not load the map: {error}")
-            tiles = pd.DataFrame()
+    try:
+        _, _, france_tile_count, zero_score_tiles, color_limit = france_score_overlay()
+        render_legend(color_limit, france_tile_count, zero_score_tiles)
+        if is_browser_map:
+            render_map_b(center)
+        else:
+            render_map_a(center)
+    except psycopg2.Error as error:
+        st.error(f"Could not load the map: {error}")
+
+    card_column, advice_column = st.columns(2, gap="large")
     with card_column:
         row, col = grid_cell(*center)
-        selected = tiles.loc[(tiles["grid_row"] == row) & (tiles["grid_col"] == col)] if not tiles.empty else tiles
-        if selected.empty:
+        try:
+            selected = tile_details(row, col)
+        except psycopg2.Error as error:
+            st.error(f"Could not load the selected tile: {error}")
+            selected = None
+        if selected is None:
             st.info("The selected point is not on a French 1 km tile (sea or abroad).")
         else:
-            render_tile_card(selected.iloc[0])
-        st.divider()
+            render_tile_card(selected)
+    with advice_column:
+        st.subheader("Stay or flee?")
         try:
             search_tiles = render_recommendation(center[0], center[1], radius_km)
         except psycopg2.Error as error:
